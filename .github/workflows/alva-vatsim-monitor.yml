@@ -3,7 +3,7 @@ name: ALVA VATSIM Monitor
 
 on:
   schedule:
-    - cron: '2-57/5 * * * *'
+    - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -35,29 +35,29 @@ jobs:
           from urllib.error import HTTPError, URLError
 
           AIRPORTS = {
-              "EIDW": "Dublin",
-              "EICK": "Cork",
-              "EINN": "Shannon",
-              "EISN": "Shannon FIR",
-              "EIKN": "Knock",
-              "EIKY": "Kerry",
-              "EIDL": "Donegal",
-              "EISG": "Sligo",
-              "EIWF": "Waterford",
-              "EICM": "Galway",
-              "EIME": "Casement",
-              "EGAA": "Belfast International",
-              "EGAC": "Belfast City",
-              "EGAE": "City of Derry",
-              "EGAD": "Newtownards",
-              "EGAB": "Enniskillen",
-              "BFS": "Belfast area",
-              "BEL": "Belfast area"
+              "EIDW":"Dublin",
+              "EICK":"Cork",
+              "EINN":"Shannon",
+              "EISN":"Shannon FIR",
+              "EIKN":"Knock",
+              "EIKY":"Kerry",
+              "EIDL":"Donegal",
+              "EISG":"Sligo",
+              "EIWF":"Waterford",
+              "EICM":"Galway",
+              "EIME":"Casement",
+              "EGAA":"Belfast International",
+              "EGAC":"Belfast City",
+              "EGAE":"City of Derry",
+              "EGAD":"Newtownards",
+              "EGAB":"Enniskillen",
+              "BFS":"Belfast area",
+              "BEL":"Belfast area"
           }
 
           POSITIONS = {
-              "DEL", "GND", "TWR", "APP",
-              "DEP", "CTR", "FSS", "ATIS"
+              "DEL","GND","TWR","APP",
+              "DEP","CTR","FSS","ATIS"
           }
 
           STATE = Path(".alva-live-board.json")
@@ -65,22 +65,23 @@ jobs:
 
           def snapshot(data):
               stamp = datetime.fromisoformat(
-                  data["general"]["update_timestamp"].replace("Z", "+00:00")
+                  data["general"]["update_timestamp"].replace("Z","+00:00")
               )
 
-              if not -60 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= 180:
+              if not -60 <= (datetime.now(timezone.utc)-stamp).total_seconds() <= 180:
                   raise ValueError("Stale VATSIM feed")
 
-              if not all(isinstance(data.get(k), list) for k in ("controllers", "atis")):
+              if not all(isinstance(data.get(k),list) for k in ("controllers","atis")):
                   raise ValueError("Incomplete VATSIM feed")
 
               active = {}
 
               for row in data["controllers"] + data["atis"]:
-                  call = str(row.get("callsign", "")).upper()
+
+                  call = str(row.get("callsign","")).upper()
                   freq = str(row.get("frequency") or "")
 
-                  if not re.fullmatch(r"[A-Z0-9]+(?:_[A-Z0-9]+)+", call):
+                  if not re.fullmatch(r"[A-Z0-9]+(?:_[A-Z0-9]+)+",call):
                       continue
 
                   parts = call.split("_")
@@ -88,27 +89,28 @@ jobs:
                   if parts[-1] not in POSITIONS:
                       continue
 
-                  if parts[0] not in AIRPORTS and not re.fullmatch(r"EI[A-Z]{2}", parts[0]):
+                  if parts[0] not in AIRPORTS and not re.fullmatch(r"EI[A-Z]{2}",parts[0]):
                       continue
 
-                  if not re.fullmatch(r"\d{3}\.\d{3}", freq) or freq == "199.998":
+                  if not re.fullmatch(r"\d{3}\.\d{3}",freq) or freq=="199.998":
                       continue
 
                   code = re.sub(
-                      r"[^A-Za-z]", "", str(row.get("atis_code") or "")
+                      r"[^A-Za-z]","",str(row.get("atis_code") or "")
                   )[:1].upper()
 
-                  active[call] = (freq, code)
+                  active[call] = (freq,code)
 
               groups = {}
               atc = 0
               atis = 0
 
-              for call, (freq, code) in sorted(active.items()):
-                  airport = call.split("_")[0]
-                  is_atis = call.endswith("_ATIS")
+              for call,(freq,code) in sorted(active.items()):
 
-                  if is_atis:
+                  airport = call.split("_")[0]
+
+                  if call.endswith("_ATIS"):
+
                       atis += 1
                       line = f"🟦 **{call}** — `{freq}` MHz"
 
@@ -116,16 +118,18 @@ jobs:
                           line += " • INFO " + code
 
                   else:
+
                       atc += 1
                       line = f"🟢 **{call}** — `{freq}` MHz"
 
-                  groups.setdefault(airport, []).append(line)
+                  groups.setdefault(airport,[]).append(line)
 
               blocks = []
               total = 0
 
-              for airport, lines in sorted(groups.items()):
-                  block = "**" + AIRPORTS.get(airport, airport) + "**\n" + "\n".join(lines)
+              for airport,lines in sorted(groups.items()):
+
+                  block = "**" + AIRPORTS.get(airport,airport) + "**\n" + "\n".join(lines)
 
                   if total + len(block) + 2 > 3500:
                       blocks.append("_Additional positions omitted due to message limits._")
@@ -135,61 +139,66 @@ jobs:
                   total += len(block) + 2
 
               return {
-                  "title": "☘ ALVA | LIVE ATC BOARD",
-                  "url": "https://map.vatsim.net/",
-                  "color": 0x008C79,
-                  "description": "\n\n".join(blocks) or "No monitored ATC or ATIS stations online.",
-                  "fields": [
+                  "title":"☘ ALVA | LIVE ATC BOARD",
+                  "url":"https://map.vatsim.net/",
+                  "color":0x008C79,
+                  "description":"\n\n".join(blocks) or "No monitored ATC or ATIS stations online.",
+                  "fields":[
                       {
-                          "name": "ATC online",
-                          "value": str(atc),
-                          "inline": True
+                          "name":"ATC online",
+                          "value":str(atc),
+                          "inline":True
                       },
                       {
-                          "name": "ATIS online",
-                          "value": str(atis),
-                          "inline": True
+                          "name":"ATIS online",
+                          "value":str(atis),
+                          "inline":True
                       },
                       {
-                          "name": "Last refreshed",
-                          "value": f"<t:{int(time.time())}:R>",
-                          "inline": False
+                          "name":"Last refreshed",
+                          "value":f"<t:{int(time.time())}:R>",
+                          "inline":False
                       }
                   ],
-                  "footer": {
-                      "text": "ALVA Operations • VATSIM simulation only"
+                  "footer":{
+                      "text":"ALVA Operations • VATSIM simulation only"
                   }
               }
 
-          def discord(method, url, payload):
+          def discord(method,url,payload):
+
               body = json.dumps(payload).encode()
 
               for attempt in range(3):
+
                   try:
+
                       req = Request(
                           url,
                           data=body,
                           method=method,
                           headers={
-                              "Content-Type": "application/json",
-                              "User-Agent": "ALVA-VATSIM-Monitor/2.0"
+                              "Content-Type":"application/json",
+                              "User-Agent":"ALVA-VATSIM-Monitor/2.0"
                           }
                       )
 
-                      with urlopen(req, timeout=15) as result:
-                          return result.status, json.load(result)
+                      with urlopen(req,timeout=15) as result:
+                          return result.status,json.load(result)
 
                   except HTTPError as exc:
-                      if exc.code == 404:
-                          return 404, {}
 
-                      if exc.code == 429 and attempt < 2:
+                      if exc.code==404:
+                          return 404,{}
+
+                      if exc.code==429 and attempt<2:
+
                           try:
-                              delay = float(json.loads(exc.read()).get("retry_after", 2))
-                          except (ValueError, TypeError):
-                              delay = 2
+                              delay=float(json.loads(exc.read()).get("retry_after",2))
+                          except (ValueError,TypeError):
+                              delay=2
 
-                          time.sleep(min(max(delay, 1), 20))
+                          time.sleep(min(max(delay,1),20))
                           continue
 
                       raise RuntimeError(f"Discord HTTP {exc.code}") from None
@@ -198,73 +207,80 @@ jobs:
                       raise RuntimeError("Discord connection failed") from None
 
           def main():
-              u = urlsplit(os.environ.get("DISCORD_WEBHOOK", "").strip())
 
-              match = re.fullmatch(
+              u=urlsplit(os.environ.get("DISCORD_WEBHOOK","").strip())
+
+              match=re.fullmatch(
                   r"/api(?:/v\d+)?/webhooks/(\d+)/[A-Za-z0-9._-]+",
                   u.path
               )
 
               if (
-                  u.scheme != "https"
-                  or u.hostname not in ("discord.com", "discordapp.com")
+                  u.scheme!="https"
+                  or u.hostname not in ("discord.com","discordapp.com")
                   or not match
               ):
                   raise RuntimeError("Invalid DISCORD_WEBHOOK secret")
 
-              base = "https://" + u.hostname + u.path
-              webhook_id = match.group(1)
+              base="https://"+u.hostname+u.path
+              webhook_id=match.group(1)
 
               try:
-                  req = Request(
+
+                  req=Request(
                       FEED,
-                      headers={"User-Agent": "ALVA-VATSIM-Monitor/2.0"}
+                      headers={
+                          "User-Agent":"ALVA-VATSIM-Monitor/2.0"
+                      }
                   )
 
-                  with urlopen(req, timeout=25) as response:
-                      card = snapshot(json.load(response))
+                  with urlopen(req,timeout=25) as response:
+                      card=snapshot(json.load(response))
 
               except Exception:
+
                   raise RuntimeError(
                       "VATSIM feed unavailable or stale; board left unchanged"
                   ) from None
 
-              saved = json.loads(STATE.read_text()) if STATE.exists() else {}
+              saved=json.loads(STATE.read_text()) if STATE.exists() else {}
 
-              payload = {
-                  "embeds": [card],
-                  "allowed_mentions": {"parse": []}
+              payload={
+                  "embeds":[card],
+                  "allowed_mentions":{"parse":[]}
               }
 
-              msg = str(saved.get("message_id", ""))
+              msg=str(saved.get("message_id",""))
 
-              if saved.get("webhook_id") == webhook_id and msg.isdigit():
-                  status, _ = discord(
+              if saved.get("webhook_id")==webhook_id and msg.isdigit():
+
+                  status,_=discord(
                       "PATCH",
-                      base + "/messages/" + msg,
+                      base+"/messages/"+msg,
                       payload
                   )
 
-                  if status == 200:
+                  if status==200:
+
                       print("Live board updated.")
                       return
 
-              status, result = discord(
+              status,result=discord(
                   "POST",
-                  base + "?wait=true",
+                  base+"?wait=true",
                   {
                       **payload,
-                      "username": "ALVA VATSIM Monitor"
+                      "username":"ALVA VATSIM Monitor"
                   }
               )
 
-              if status != 200 or not str(result.get("id", "")).isdigit():
+              if status!=200 or not str(result.get("id","")).isdigit():
                   raise RuntimeError("Could not create board")
 
               STATE.write_text(json.dumps({
-                  "webhook_id": webhook_id,
-                  "message_id": result["id"]
-              }, indent=2) + "\n")
+                  "webhook_id":webhook_id,
+                  "message_id":result["id"]
+              },indent=2)+"\n")
 
               print("Live board created.")
 

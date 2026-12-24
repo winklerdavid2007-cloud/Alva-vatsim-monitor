@@ -1,0 +1,390 @@
+
+name: ALVA VATSIM Monitor
+
+on:
+  schedule:
+    - cron: '2-57/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_message:
+        description: 'Send a test notification only'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alva-vatsim-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Monitor VATSIM
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          TEST_MESSAGE: ${{ inputs.test_message }}
+          ALVA_AVATAR_URL: ${{ vars.ALVA_AVATAR_URL }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, json, re, time, hashlib
+          from pathlib import Path
+          from datetime import datetime, timezone
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlsplit
+
+          FEED = "https://data.vatsim.net/v3/vatsim-data.json"
+          STATE = Path(".alva-vatsim-state.json")
+          NAME = "ALVA VATSIM Monitor"
+          GREEN = 0x008C79
+          RED = 0xCC414A
+          TEAL = 0x005D58
+          BLUE = 0x437CBE
+
+          AREAS = {
+              "EIDW": "Dublin",
+              "EICK": "Cork",
+              "EINN": "Shannon",
+              "EIKN": "Ireland West / Knock",
+              "EIKY": "Kerry",
+              "EISG": "Sligo",
+              "EIWF": "Waterford",
+              "EIDL": "Donegal",
+              "EICM": "Galway",
+              "EIME": "Casement",
+              "EISN": "Shannon FIR",
+              "EGAA": "Belfast International",
+              "EGAC": "Belfast City",
+              "EGAE": "City of Derry",
+              "EGAD": "Newtownards",
+              "EGAB": "Enniskillen",
+              "BFS": "Belfast area",
+              "BEL": "Belfast area"
+          }
+
+          POSITIONS = {
+              "DEL": "Delivery",
+              "GND": "Ground",
+              "TWR": "Tower",
+              "APP": "Approach",
+              "DEP": "Departure",
+              "CTR": "Control",
+              "FSS": "Flight Information",
+              "ATIS": "ATIS"
+          }
+
+          def relevant(callsign):
+              parts = callsign.upper().split("_")
+              return (
+                  len(parts) >= 2
+                  and parts[-1] in POSITIONS
+                  and (
+                      parts[0] in AREAS
+                      or re.fullmatch(r"EI[A-Z]{2}", parts[0])
+                  )
+              )
+
+          def clean(text, limit):
+              s = str(text or "").replace("@", "@\u200b").replace("`", "'")
+              return s[:limit-1] + "…" if len(s) > limit else s
+
+          def atis_text(row):
+              lines = row.get("text_atis") or []
+              if isinstance(lines, str):
+                  lines = [lines]
+              return "\n".join(str(line) for line in lines).strip()
+
+          def parse_feed(payload):
+              now = datetime.now(timezone.utc)
+              stamp = datetime.fromisoformat(
+                  payload["general"]["update_timestamp"].replace("Z", "+00:00")
+              )
+
+              if not -60 <= (now - stamp).total_seconds() <= 180:
+                  raise ValueError("VATSIM feed is stale")
+
+              for key in ("controllers", "atis"):
+                  if not isinstance(payload.get(key), list):
+                      raise ValueError("Missing VATSIM data")
+
+              active = {}
+
+              for row in payload["controllers"] + payload["atis"]:
+                  call = str(row.get("callsign", "")).upper()
+                  freq = str(row.get("frequency") or "")
+
+                  if not relevant(call):
+                      continue
+                  if not re.fullmatch(r"\d{3}\.\d{3}", freq):
+                      continue
+                  if freq == "199.998":
+                      continue
+
+                  is_atis = call.endswith("_ATIS")
+                  body = atis_text(row) if is_atis else ""
+                  code = str(row.get("atis_code") or "") if is_atis else ""
+
+                  active[call] = {
+                      "frequency": freq,
+                      "code": code,
+                      "hash": hashlib.sha256(body.encode()).hexdigest() if is_atis else "",
+                      "text": body
+                  }
+
+              return active
+
+          def compact(row):
+              return {
+                  "frequency": row["frequency"],
+                  "code": row["code"],
+                  "hash": row["hash"],
+                  "missing": 0
+              }
+
+          def embed(call, kind, row, active):
+              parts = call.split("_")
+              area = AREAS.get(parts[0], parts[0])
+              is_atis = parts[-1] == "ATIS"
+
+              labels = {
+                  "online": (
+                      "🟢 ATIS ONLINE" if is_atis else "🟢 ATC ONLINE",
+                      GREEN
+                  ),
+                  "offline": (
+                      "🔴 ATIS OFFLINE" if is_atis else "🔴 ATC OFFLINE",
+                      RED
+                  ),
+                  "update": (
+                      "📡 ATIS UPDATED" if is_atis else "📡 FREQUENCY UPDATED",
+                      BLUE
+                  )
+              }
+
+              label, color = labels[kind]
+
+              fields = [
+                  {
+                      "name": "Area",
+                      "value": area,
+                      "inline": True
+                  },
+                  {
+                      "name": "Position",
+                      "value": POSITIONS[parts[-1]],
+                      "inline": True
+                  },
+                  {
+                      "name": "Last frequency" if kind == "offline" else "Frequency",
+                      "value": clean(row["frequency"], 30) + " MHz",
+                      "inline": True
+                  }
+              ]
+
+              if kind != "offline":
+                  if is_atis:
+                      fields.append({
+                          "name": "Information",
+                          "value": clean(row.get("code"), 20) or "Not supplied",
+                          "inline": True
+                      })
+                      fields.append({
+                          "name": "Live ATIS",
+                          "value": clean(row.get("text"), 1024) or "No text supplied",
+                          "inline": False
+                      })
+                  else:
+                      related = [
+                          (c, v) for c, v in sorted(active.items())
+                          if c.startswith(parts[0] + "_")
+                          and c.endswith("_ATIS")
+                      ]
+
+                      for c, v in related[:2]:
+                          fields.append({
+                              "name": clean(c + " • " + v["frequency"] + " MHz", 256),
+                              "value": clean(v["text"], 700) or "ATIS online; no text supplied",
+                              "inline": False
+                          })
+
+              return {
+                  "title": label + " | " + call,
+                  "color": color,
+                  "fields": fields,
+                  "url": "https://map.vatsim.net/",
+                  "footer": {
+                      "text": "☘ ALVA • VATSIM simulation only"
+                  },
+                  "timestamp": datetime.now(timezone.utc).isoformat()
+              }
+
+          def changes(previous, active):
+              result = {}
+              alerts = []
+
+              for call, row in sorted(active.items()):
+                  result[call] = compact(row)
+                  old = previous.get(call)
+
+                  if old is None:
+                      alerts.append(embed(call, "online", row, active))
+                  elif any(
+                      old.get(k) != row[k]
+                      for k in ("frequency", "code", "hash")
+                  ):
+                      alerts.append(embed(call, "update", row, active))
+
+              for call, old in sorted(previous.items()):
+                  if call not in active:
+                      if old.get("missing", 0) >= 1:
+                          alerts.append(embed(call, "offline", old, active))
+                      else:
+                          result[call] = old | {"missing": 1}
+
+              return result, alerts
+
+          def webhook_url():
+              value = os.environ.get("DISCORD_WEBHOOK", "").strip()
+              u = urlsplit(value)
+
+              if (
+                  u.scheme != "https"
+                  or u.hostname not in ("discord.com", "discordapp.com")
+                  or not re.fullmatch(
+                      r"/api(?:/v\d+)?/webhooks/\d+/[A-Za-z0-9._-]+",
+                      u.path
+                  )
+              ):
+                  raise ValueError("Add a valid DISCORD_WEBHOOK secret")
+
+              return f"https://{u.hostname}{u.path}?wait=true"
+
+          def post(url, card):
+              data = {
+                  "username": NAME,
+                  "embeds": [card],
+                  "allowed_mentions": {"parse": []}
+              }
+
+              avatar = os.environ.get("ALVA_AVATAR_URL", "").strip()
+              if avatar.startswith("https://"):
+                  data["avatar_url"] = avatar
+
+              raw = json.dumps(data).encode()
+
+              for attempt in range(3):
+                  try:
+                      req = Request(
+                          url,
+                          data=raw,
+                          headers={
+                              "Content-Type": "application/json",
+                              "User-Agent": "ALVA-VATSIM-Monitor/1.0"
+                          }
+                      )
+                      with urlopen(req, timeout=15):
+                          return
+
+                  except HTTPError as exc:
+                      if exc.code == 429 and attempt < 2:
+                          try:
+                              delay = float(
+                                  json.loads(exc.read()).get("retry_after", 2)
+                              )
+                          except (ValueError, TypeError):
+                              delay = 2
+
+                          time.sleep(min(max(delay, 1), 20))
+                          continue
+
+                      raise RuntimeError(
+                          f"Discord returned HTTP {exc.code}"
+                      ) from None
+
+                  except URLError:
+                      raise RuntimeError(
+                          "Discord connection failed"
+                      ) from None
+
+          def main():
+              url = webhook_url()
+
+              if os.environ.get("TEST_MESSAGE", "").lower() == "true":
+                  post(url, {
+                      "title": "☘ ALVA VATSIM Monitor • TEST",
+                      "color": TEAL,
+                      "description": "Webhook connection successful. This is a test notification, not live ATC.",
+                      "footer": {
+                          "text": "Aer Lingus Virtual • ATC Operations"
+                      }
+                  })
+                  print("Test notification sent.")
+                  return
+
+              try:
+                  request = Request(
+                      FEED,
+                      headers={
+                          "User-Agent": "ALVA-VATSIM-Monitor/1.0"
+                      }
+                  )
+
+                  with urlopen(request, timeout=25) as response:
+                      data = json.load(response)
+
+                  active = parse_feed(data)
+
+              except Exception:
+                  raise RuntimeError(
+                      "Unable to validate fresh VATSIM data; state unchanged"
+                  ) from None
+
+              first = not STATE.exists()
+              previous = {} if first else json.loads(STATE.read_text())
+              state, alerts = changes(previous, active)
+
+              if first and not alerts:
+                  alerts.append({
+                      "title": "☘ ALVA VATSIM Monitor online",
+                      "color": TEAL,
+                      "description": "Monitoring Irish and Northern Irish stations. None are currently online."
+                  })
+
+              for card in alerts:
+                  post(url, card)
+                  time.sleep(0.5)
+
+              if first or state != previous:
+                  STATE.write_text(
+                      json.dumps(state, indent=2, sort_keys=True) + "\n"
+                  )
+
+              print(f"Online stations: {len(active)}")
+              print(f"Notifications sent: {len(alerts)}")
+
+          if __name__ == "__main__":
+              main()
+          PY
+
+      - name: Save monitor state
+        shell: bash
+        run: |
+          git config user.name "ALVA Monitor"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if [ -f .alva-vatsim-state.json ]; then
+            git add .alva-vatsim-state.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Update VATSIM monitor state"
+              git pull --rebase
+              git push
+            fi
+          fi

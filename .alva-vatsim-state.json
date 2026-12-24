@@ -1,0 +1,56 @@
+{
+  "EGAA_APP": {
+    "code": "",
+    "frequency": "133.130",
+    "hash": "",
+    "missing": 0
+  },
+  "EGAA_ATIS": {
+    "code": "D",
+    "frequency": "126.130",
+    "hash": "64d45af9f04c4343fccb2c0d9ce30bbdcd9826414a561115090ce37c4d30cbc7",
+    "missing": 0
+  },
+  "EGAC_ATIS": {
+    "code": "D",
+    "frequency": "124.580",
+    "hash": "136c80328b6570e469d46f40321e064fc3c0d98d4b1d65fea1ff10fba0ab25d0",
+    "missing": 0
+  },
+  "EIDW_A_ATIS": {
+    "code": "P",
+    "frequency": "124.530",
+    "hash": "5f52e7133b43f45c0caf5dc3ae179dce930c57852a99635fb7a45aa4852c5c0e",
+    "missing": 0
+  },
+  "EIDW_D_ATIS": {
+    "code": "C",
+    "frequency": "129.640",
+    "hash": "cb88c5fb5fcdc72454b364f12a0811459b3e1fd6ccb853c7a21a07c7a15a0917",
+    "missing": 0
+  },
+  "EIDW_S_TWR": {
+    "code": "",
+    "frequency": "118.605",
+    "hash": "",
+    "missing": 0
+  },
+  "EIDW_UN_CTR": {
+    "code": "",
+    "frequency": "129.180",
+    "hash": "",
+    "missing": 0
+  },
+  "EINN_ATIS": {
+    "code": "D",
+    "frequency": "130.955",
+    "hash": "c5ae76810e2a23155aa8a37726fbcdd3eaa40e8ccf143afcae66c7daa89a4459",
+    "missing": 0
+  },
+  "EINN_TWR": {
+    "code": "",
+    "frequency": "118.705",
+    "hash": "",
+    "missing": 0
+  }
+}

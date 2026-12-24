@@ -1,56 +1,286 @@
-{
-  "EGAA_APP": {
-    "code": "",
-    "frequency": "133.130",
-    "hash": "",
-    "missing": 0
-  },
-  "EGAA_ATIS": {
-    "code": "D",
-    "frequency": "126.130",
-    "hash": "64d45af9f04c4343fccb2c0d9ce30bbdcd9826414a561115090ce37c4d30cbc7",
-    "missing": 0
-  },
-  "EGAC_ATIS": {
-    "code": "D",
-    "frequency": "124.580",
-    "hash": "136c80328b6570e469d46f40321e064fc3c0d98d4b1d65fea1ff10fba0ab25d0",
-    "missing": 0
-  },
-  "EIDW_A_ATIS": {
-    "code": "P",
-    "frequency": "124.530",
-    "hash": "5f52e7133b43f45c0caf5dc3ae179dce930c57852a99635fb7a45aa4852c5c0e",
-    "missing": 0
-  },
-  "EIDW_D_ATIS": {
-    "code": "C",
-    "frequency": "129.640",
-    "hash": "cb88c5fb5fcdc72454b364f12a0811459b3e1fd6ccb853c7a21a07c7a15a0917",
-    "missing": 0
-  },
-  "EIDW_S_TWR": {
-    "code": "",
-    "frequency": "118.605",
-    "hash": "",
-    "missing": 0
-  },
-  "EIDW_UN_CTR": {
-    "code": "",
-    "frequency": "129.180",
-    "hash": "",
-    "missing": 0
-  },
-  "EINN_ATIS": {
-    "code": "D",
-    "frequency": "130.955",
-    "hash": "c5ae76810e2a23155aa8a37726fbcdd3eaa40e8ccf143afcae66c7daa89a4459",
-    "missing": 0
-  },
-  "EINN_TWR": {
-    "code": "",
-    "frequency": "118.705",
-    "hash": "",
-    "missing": 0
-  }
-}
+
+name: ALVA VATSIM Monitor
+
+on:
+  schedule:
+    - cron: '2-57/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alva-vatsim-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Refresh live ATC board
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, re, time
+          from datetime import datetime, timezone
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from urllib.request import Request, urlopen
+          from urllib.error import HTTPError, URLError
+
+          AIRPORTS = {
+              "EIDW": "Dublin",
+              "EICK": "Cork",
+              "EINN": "Shannon",
+              "EISN": "Shannon FIR",
+              "EIKN": "Knock",
+              "EIKY": "Kerry",
+              "EIDL": "Donegal",
+              "EISG": "Sligo",
+              "EIWF": "Waterford",
+              "EICM": "Galway",
+              "EIME": "Casement",
+              "EGAA": "Belfast International",
+              "EGAC": "Belfast City",
+              "EGAE": "City of Derry",
+              "EGAD": "Newtownards",
+              "EGAB": "Enniskillen",
+              "BFS": "Belfast area",
+              "BEL": "Belfast area"
+          }
+
+          POSITIONS = {
+              "DEL", "GND", "TWR", "APP",
+              "DEP", "CTR", "FSS", "ATIS"
+          }
+
+          STATE = Path(".alva-live-board.json")
+          FEED = "https://data.vatsim.net/v3/vatsim-data.json"
+
+          def snapshot(data):
+              stamp = datetime.fromisoformat(
+                  data["general"]["update_timestamp"].replace("Z", "+00:00")
+              )
+
+              if not -60 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= 180:
+                  raise ValueError("Stale VATSIM feed")
+
+              if not all(isinstance(data.get(k), list) for k in ("controllers", "atis")):
+                  raise ValueError("Incomplete VATSIM feed")
+
+              active = {}
+
+              for row in data["controllers"] + data["atis"]:
+                  call = str(row.get("callsign", "")).upper()
+                  freq = str(row.get("frequency") or "")
+
+                  if not re.fullmatch(r"[A-Z0-9]+(?:_[A-Z0-9]+)+", call):
+                      continue
+
+                  parts = call.split("_")
+
+                  if parts[-1] not in POSITIONS:
+                      continue
+
+                  if parts[0] not in AIRPORTS and not re.fullmatch(r"EI[A-Z]{2}", parts[0]):
+                      continue
+
+                  if not re.fullmatch(r"\d{3}\.\d{3}", freq) or freq == "199.998":
+                      continue
+
+                  code = re.sub(
+                      r"[^A-Za-z]", "", str(row.get("atis_code") or "")
+                  )[:1].upper()
+
+                  active[call] = (freq, code)
+
+              groups = {}
+              atc = 0
+              atis = 0
+
+              for call, (freq, code) in sorted(active.items()):
+                  airport = call.split("_")[0]
+                  is_atis = call.endswith("_ATIS")
+
+                  if is_atis:
+                      atis += 1
+                      line = f"🟦 **{call}** — `{freq}` MHz"
+
+                      if code:
+                          line += " • INFO " + code
+
+                  else:
+                      atc += 1
+                      line = f"🟢 **{call}** — `{freq}` MHz"
+
+                  groups.setdefault(airport, []).append(line)
+
+              blocks = []
+              total = 0
+
+              for airport, lines in sorted(groups.items()):
+                  block = "**" + AIRPORTS.get(airport, airport) + "**\n" + "\n".join(lines)
+
+                  if total + len(block) + 2 > 3500:
+                      blocks.append("_Additional positions omitted due to message limits._")
+                      break
+
+                  blocks.append(block)
+                  total += len(block) + 2
+
+              return {
+                  "title": "☘ ALVA | LIVE ATC BOARD",
+                  "url": "https://map.vatsim.net/",
+                  "color": 0x008C79,
+                  "description": "\n\n".join(blocks) or "No monitored ATC or ATIS stations online.",
+                  "fields": [
+                      {
+                          "name": "ATC online",
+                          "value": str(atc),
+                          "inline": True
+                      },
+                      {
+                          "name": "ATIS online",
+                          "value": str(atis),
+                          "inline": True
+                      },
+                      {
+                          "name": "Last refreshed",
+                          "value": f"<t:{int(time.time())}:R>",
+                          "inline": False
+                      }
+                  ],
+                  "footer": {
+                      "text": "ALVA Operations • VATSIM simulation only"
+                  }
+              }
+
+          def discord(method, url, payload):
+              body = json.dumps(payload).encode()
+
+              for attempt in range(3):
+                  try:
+                      req = Request(
+                          url,
+                          data=body,
+                          method=method,
+                          headers={
+                              "Content-Type": "application/json",
+                              "User-Agent": "ALVA-VATSIM-Monitor/2.0"
+                          }
+                      )
+
+                      with urlopen(req, timeout=15) as result:
+                          return result.status, json.load(result)
+
+                  except HTTPError as exc:
+                      if exc.code == 404:
+                          return 404, {}
+
+                      if exc.code == 429 and attempt < 2:
+                          try:
+                              delay = float(json.loads(exc.read()).get("retry_after", 2))
+                          except (ValueError, TypeError):
+                              delay = 2
+
+                          time.sleep(min(max(delay, 1), 20))
+                          continue
+
+                      raise RuntimeError(f"Discord HTTP {exc.code}") from None
+
+                  except URLError:
+                      raise RuntimeError("Discord connection failed") from None
+
+          def main():
+              u = urlsplit(os.environ.get("DISCORD_WEBHOOK", "").strip())
+
+              match = re.fullmatch(
+                  r"/api(?:/v\d+)?/webhooks/(\d+)/[A-Za-z0-9._-]+",
+                  u.path
+              )
+
+              if (
+                  u.scheme != "https"
+                  or u.hostname not in ("discord.com", "discordapp.com")
+                  or not match
+              ):
+                  raise RuntimeError("Invalid DISCORD_WEBHOOK secret")
+
+              base = "https://" + u.hostname + u.path
+              webhook_id = match.group(1)
+
+              try:
+                  req = Request(
+                      FEED,
+                      headers={"User-Agent": "ALVA-VATSIM-Monitor/2.0"}
+                  )
+
+                  with urlopen(req, timeout=25) as response:
+                      card = snapshot(json.load(response))
+
+              except Exception:
+                  raise RuntimeError(
+                      "VATSIM feed unavailable or stale; board left unchanged"
+                  ) from None
+
+              saved = json.loads(STATE.read_text()) if STATE.exists() else {}
+
+              payload = {
+                  "embeds": [card],
+                  "allowed_mentions": {"parse": []}
+              }
+
+              msg = str(saved.get("message_id", ""))
+
+              if saved.get("webhook_id") == webhook_id and msg.isdigit():
+                  status, _ = discord(
+                      "PATCH",
+                      base + "/messages/" + msg,
+                      payload
+                  )
+
+                  if status == 200:
+                      print("Live board updated.")
+                      return
+
+              status, result = discord(
+                  "POST",
+                  base + "?wait=true",
+                  {
+                      **payload,
+                      "username": "ALVA VATSIM Monitor"
+                  }
+              )
+
+              if status != 200 or not str(result.get("id", "")).isdigit():
+                  raise RuntimeError("Could not create board")
+
+              STATE.write_text(json.dumps({
+                  "webhook_id": webhook_id,
+                  "message_id": result["id"]
+              }, indent=2) + "\n")
+
+              print("Live board created.")
+
+          main()
+          PY
+
+      - name: Save board message ID
+        shell: bash
+        run: |
+          git config user.name "ALVA Monitor"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add .alva-live-board.json
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Save ALVA live board message"
+            git pull --rebase
+            git push
+          fi

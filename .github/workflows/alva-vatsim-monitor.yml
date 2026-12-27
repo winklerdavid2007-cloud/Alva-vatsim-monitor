@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Refresh European and transatlantic ATC board
+      - name: Refresh Regional ATC Boards
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         shell: bash
@@ -84,16 +84,13 @@ jobs:
               "LON":"United Kingdom",
               "SCO":"United Kingdom",
               "MAN":"United Kingdom",
-              "NAT":"Oceanic / Eurocontrol",
-              "EURM":"Oceanic / Eurocontrol",
-              "EURE":"Oceanic / Eurocontrol",
-              "EURW":"Oceanic / Eurocontrol",
-              "EURN":"Oceanic / Eurocontrol",
-              "EURS":"Oceanic / Eurocontrol",
-              "EURC":"Oceanic / Eurocontrol",
-              "EUR":"Oceanic / Eurocontrol",
-              "EGGX":"Oceanic / Eurocontrol",
-              "BIRD":"Iceland"
+              "EURM":"Eurocontrol",
+              "EURE":"Eurocontrol",
+              "EURW":"Eurocontrol",
+              "EURN":"Eurocontrol",
+              "EURS":"Eurocontrol",
+              "EURC":"Eurocontrol",
+              "EUR":"Eurocontrol"
           }
 
           AMERICAS = {
@@ -130,11 +127,11 @@ jobs:
           })
 
           SHARED_APPROACH = {
-              "N90":"New York approach (JFK / Newark)",
-              "C90":"Chicago approach (O'Hare)",
-              "SCT":"Southern California approach (LAX)",
-              "NCT":"Northern California approach (SFO)",
-              "PCT":"Potomac approach (Dulles)"
+              "N90":"New York approach",
+              "C90":"Chicago approach",
+              "SCT":"Southern California approach",
+              "NCT":"Northern California approach",
+              "PCT":"Potomac approach"
           }
 
           OCEANIC = {
@@ -156,6 +153,7 @@ jobs:
           FEED = "https://data.vatsim.net/v3/vatsim-data.json"
 
           def oceanic(prefix, position):
+
               if prefix == "CZQX" and position in {"FSS","RDO"}:
                   return "Gander Oceanic"
 
@@ -164,9 +162,9 @@ jobs:
           def region(prefix, position):
 
               if oceanic(prefix, position):
-                  return (5, "🌊 North Atlantic Oceanic")
+                  return (5,"🌊 North Atlantic Oceanic")
 
-              code = AMERICA_ALIASES.get(prefix, prefix)
+              code = AMERICA_ALIASES.get(prefix,prefix)
 
               if code in AMERICAS:
 
@@ -174,29 +172,29 @@ jobs:
                       "🇨🇦 Canada" if code.startswith("C") else "🇲🇽 Mexico"
                   )
 
-                  return (4, country)
+                  return (4,country)
 
               if prefix in SHARED_APPROACH and position in {"APP","DEP"}:
-                  return (4, "🇺🇸 United States")
+                  return (4,"🇺🇸 United States")
 
               if prefix in NI:
-                  return (1, "🇬🇧 Northern Ireland")
+                  return (1,"🇬🇧 Northern Ireland")
 
-              if prefix.startswith("EI") and len(prefix) == 4:
-                  return (0, "🇮🇪 Ireland")
+              if prefix.startswith("EI") and len(prefix)==4:
+                  return (0,"🇮🇪 Ireland")
 
-              if prefix == "LFVP":
+              if prefix=="LFVP":
                   return None
 
               country = SPECIAL.get(prefix)
 
-              if country is None and re.fullmatch(r"[A-Z]{4}", prefix):
+              if country is None and re.fullmatch(r"[A-Z]{4}",prefix):
                   country = COUNTRIES.get(prefix[:2])
 
               if not country:
                   return None
 
-              return (2 if country == "United Kingdom" else 3, country)
+              return (2 if country=="United Kingdom" else 3,country)
 
           def cards(data):
 
@@ -207,7 +205,7 @@ jobs:
               if not -60 <= (datetime.now(timezone.utc)-stamp).total_seconds() <= 180:
                   raise ValueError("Stale VATSIM feed")
 
-              if not all(isinstance(data.get(k), list) for k in ("controllers","atis")):
+              if not all(isinstance(data.get(k),list) for k in ("controllers","atis")):
                   raise ValueError("Incomplete VATSIM feed")
 
               active = {}
@@ -272,9 +270,12 @@ jobs:
                   line = ("🟦" if is_atis else "🟢") + f" **{call}** — `{freq}`"
 
                   if is_atis:
+
                       atis += 1
+
                       if code:
                           line += " • " + code
+
                   else:
                       atc += 1
 
@@ -283,43 +284,95 @@ jobs:
 
                   groups.setdefault(group,[]).append(line)
 
+              region_titles = {
+                  0:"Ireland & Northern Ireland",
+                  2:"United Kingdom",
+                  3:"Europe",
+                  4:"North America",
+                  5:"North Atlantic Oceanic"
+              }
+
+              regional = {
+                  key:[] for key in region_titles
+              }
+
+              for (priority,name),lines in sorted(groups.items()):
+
+                  key = 0 if priority in (0,1) else priority
+
+                  regional[key].append((
+                      name,
+                      lines or ["_No local stations online._"]
+                  ))
+
+              def units(value):
+                  return len(value.encode("utf-16-le")) // 2
+
               pages = []
-              page = ""
 
-              for (_,name),lines in sorted(groups.items()):
+              for key,sections in regional.items():
 
-                  if not lines:
-                      lines = ["_No local stations online._"]
+                  title = region_titles[key]
 
-                  heading = "**" + name + "**\n"
+                  if not sections:
+                      pages.append((
+                          title,
+                          "_No monitored stations online._"
+                      ))
+                      continue
 
-                  if page and len(page)+len(heading)+len(lines[0])+4 > 3650:
-                      pages.append(page)
-                      page = ""
+                  page = ""
+                  count = 0
 
-                  page += ("\n\n" if page else "") + heading
+                  for name,lines in sections:
 
-                  for line in lines:
+                      heading = "**" + name + "**"
+                      first = True
 
-                      if len(page)+len(line)+1 > 3650:
-                          pages.append(page)
-                          page = "**" + name + " (continued)**\n"
+                      for line in lines:
 
-                      page += line + "\n"
+                          prefix = (
+                              ("\n\n" if page else "") + heading + "\n"
+                          ) if first else "\n"
 
-              if page:
-                  pages.append(page.rstrip())
+                          candidate = page + prefix + line
+
+                          if page and (
+                              units(candidate)>1400 or count>=22
+                          ):
+
+                              pages.append((title,page))
+
+                              page = (
+                                  heading
+                                  + (" (continued)" if not first else "")
+                                  + "\n"
+                                  + line
+                              )
+
+                              count = 1
+
+                          else:
+
+                              page = candidate
+                              count += 1
+
+                          first = False
+
+                  if page:
+                      pages.append((title,page))
 
               result = []
+              refresh = int(time.time())
 
-              for i,desc in enumerate(pages):
+              for i,(title,desc) in enumerate(pages):
 
                   result.append({
-                      "title": "☘ ALVA | LIVE ATC BOARD" if i==0 else f"☘ ALVA | TRANSATLANTIC ATC • {i+1}/{len(pages)}",
-                      "url": "https://map.vatsim.net/",
-                      "color": 0x008C79,
-                      "description": desc.rstrip(),
-                      "fields": [
+                      "title":f"☘ ALVA | {title}",
+                      "url":"https://map.vatsim.net/",
+                      "color":0x008C79,
+                      "description":desc,
+                      "fields":[
                           {
                               "name":"ATC online",
                               "value":str(atc),
@@ -332,7 +385,7 @@ jobs:
                           },
                           {
                               "name":"Last refreshed",
-                              "value":f"<t:{int(time.time())}:R>",
+                              "value":f"<t:{refresh}:R>",
                               "inline":False
                           }
                       ] if i==0 else [],
@@ -357,7 +410,7 @@ jobs:
                           method=method,
                           headers={
                               "Content-Type":"application/json",
-                              "User-Agent":"ALVA-VATSIM-Monitor/3.0"
+                              "User-Agent":"ALVA-VATSIM-Monitor/4.0"
                           }
                       )
 
@@ -409,7 +462,7 @@ jobs:
                   request = Request(
                       FEED,
                       headers={
-                          "User-Agent":"ALVA-VATSIM-Monitor/3.0"
+                          "User-Agent":"ALVA-VATSIM-Monitor/4.0"
                       }
                   )
 
@@ -496,7 +549,7 @@ jobs:
                   save()
 
               save()
-              print(f"ALVA live board refreshed: {len(embeds)} page(s)")
+              print(f"ALVA regional boards refreshed: {len(embeds)} pages")
 
           main()
           PY
@@ -512,7 +565,7 @@ jobs:
             git add .alva-live-board.json
 
             if ! git diff --cached --quiet; then
-              git commit -m "Save ALVA transatlantic board message IDs"
+              git commit -m "Save ALVA regional board message IDs"
               git pull --rebase
               git push
             fi

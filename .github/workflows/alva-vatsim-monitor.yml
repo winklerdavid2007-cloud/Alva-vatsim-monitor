@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Refresh European ATC board
+      - name: Refresh European and transatlantic ATC board
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
         shell: bash
@@ -96,6 +96,57 @@ jobs:
               "BIRD":"Iceland"
           }
 
+          AMERICAS = {
+              "KJFK":"New York JFK",
+              "KEWR":"Newark",
+              "KBOS":"Boston",
+              "KPHL":"Philadelphia",
+              "KIAD":"Washington Dulles",
+              "KBDL":"Hartford",
+              "KLAX":"Los Angeles",
+              "KSFO":"San Francisco",
+              "KSEA":"Seattle",
+              "KORD":"Chicago O'Hare",
+              "KPIT":"Pittsburgh",
+              "KCLE":"Cleveland",
+              "KIND":"Indianapolis",
+              "KBNA":"Nashville",
+              "KRDU":"Raleigh-Durham",
+              "KMCO":"Orlando",
+              "KMIA":"Miami",
+              "CYYZ":"Toronto",
+              "MMUN":"Cancún"
+          }
+
+          AMERICA_ALIASES = {
+              code[1:]: code
+              for code in AMERICAS
+              if code.startswith("K")
+          }
+
+          AMERICA_ALIASES.update({
+              "YYZ":"CYYZ",
+              "CUN":"MMUN"
+          })
+
+          SHARED_APPROACH = {
+              "N90":"New York approach (JFK / Newark)",
+              "C90":"Chicago approach (O'Hare)",
+              "SCT":"Southern California approach (LAX)",
+              "NCT":"Northern California approach (SFO)",
+              "PCT":"Potomac approach (Dulles)"
+          }
+
+          OCEANIC = {
+              "NAT":"North Atlantic combined",
+              "EGGX":"Shanwick",
+              "CZQO":"Gander Oceanic",
+              "ZWY":"New York Oceanic",
+              "KZWY":"New York Oceanic",
+              "LPPO":"Santa Maria Oceanic",
+              "BIRD":"Reykjavik Oceanic"
+          }
+
           POSITIONS = {
               "DEL","GND","TWR","APP","DEP",
               "CTR","FSS","ATIS","RDO","FMP"
@@ -104,7 +155,30 @@ jobs:
           STATE = Path(".alva-live-board.json")
           FEED = "https://data.vatsim.net/v3/vatsim-data.json"
 
-          def region(prefix):
+          def oceanic(prefix, position):
+              if prefix == "CZQX" and position in {"FSS","RDO"}:
+                  return "Gander Oceanic"
+
+              return OCEANIC.get(prefix)
+
+          def region(prefix, position):
+
+              if oceanic(prefix, position):
+                  return (5, "🌊 North Atlantic Oceanic")
+
+              code = AMERICA_ALIASES.get(prefix, prefix)
+
+              if code in AMERICAS:
+
+                  country = "🇺🇸 United States" if code.startswith("K") else (
+                      "🇨🇦 Canada" if code.startswith("C") else "🇲🇽 Mexico"
+                  )
+
+                  return (4, country)
+
+              if prefix in SHARED_APPROACH and position in {"APP","DEP"}:
+                  return (4, "🇺🇸 United States")
+
               if prefix in NI:
                   return (1, "🇬🇧 Northern Ireland")
 
@@ -125,6 +199,7 @@ jobs:
               return (2 if country == "United Kingdom" else 3, country)
 
           def cards(data):
+
               stamp = datetime.fromisoformat(
                   data["general"]["update_timestamp"].replace("Z","+00:00")
               )
@@ -146,7 +221,7 @@ jobs:
                       continue
 
                   parts = call.split("_")
-                  group = region(parts[0])
+                  group = region(parts[0],parts[-1])
 
                   if not group or parts[-1] not in POSITIONS:
                       continue
@@ -182,9 +257,17 @@ jobs:
                       x[0]
                   )
               ):
+
                   is_atis = call.endswith("_ATIS")
                   prefix = call.split("_")[0]
-                  name = HOME.get(prefix) or NI.get(prefix)
+
+                  name = (
+                      HOME.get(prefix)
+                      or NI.get(prefix)
+                      or AMERICAS.get(AMERICA_ALIASES.get(prefix,prefix))
+                      or SHARED_APPROACH.get(prefix)
+                      or oceanic(prefix,call.split("_")[-1])
+                  )
 
                   line = ("🟦" if is_atis else "🟢") + f" **{call}** — `{freq}`"
 
@@ -232,13 +315,13 @@ jobs:
               for i,desc in enumerate(pages):
 
                   result.append({
-                      "title": "☘ ALVA | LIVE EUROPE ATC BOARD" if i==0 else f"☘ ALVA | EUROPE ATC • {i+1}/{len(pages)}",
+                      "title": "☘ ALVA | LIVE ATC BOARD" if i==0 else f"☘ ALVA | TRANSATLANTIC ATC • {i+1}/{len(pages)}",
                       "url": "https://map.vatsim.net/",
                       "color": 0x008C79,
                       "description": desc.rstrip(),
                       "fields": [
                           {
-                              "name":"European ATC online",
+                              "name":"ATC online",
                               "value":str(atc),
                               "inline":True
                           },
@@ -413,7 +496,7 @@ jobs:
                   save()
 
               save()
-              print(f"European live board refreshed: {len(embeds)} page(s)")
+              print(f"ALVA live board refreshed: {len(embeds)} page(s)")
 
           main()
           PY
@@ -429,7 +512,7 @@ jobs:
             git add .alva-live-board.json
 
             if ! git diff --cached --quiet; then
-              git commit -m "Save ALVA Europe board message IDs"
+              git commit -m "Save ALVA transatlantic board message IDs"
               git pull --rebase
               git push
             fi

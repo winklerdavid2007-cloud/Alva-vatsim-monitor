@@ -1,4 +1,3 @@
-
 name: ALVA VATSIM Monitor
 
 on:
@@ -17,14 +16,12 @@ jobs:
   monitor:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-
     steps:
       - uses: actions/checkout@v6
 
-      - name: Refresh Regional ATC Boards
+      - name: Refresh ALVA destination board
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        shell: bash
         run: |
           python3 - <<'PY'
           import json, os, re, time
@@ -34,538 +31,248 @@ jobs:
           from urllib.request import Request, urlopen
           from urllib.error import HTTPError, URLError
 
-          COUNTRIES = {
-              "EI":"Ireland", "EG":"United Kingdom",
-              "EB":"Belgium", "ED":"Germany", "ET":"Germany",
-              "EE":"Estonia", "EF":"Finland", "EH":"Netherlands",
-              "EK":"Denmark", "EL":"Luxembourg", "EN":"Norway",
-              "EP":"Poland", "ES":"Sweden", "EV":"Latvia", "EY":"Lithuania",
-              "BI":"Iceland", "BK":"Kosovo",
-              "LA":"Albania", "LB":"Bulgaria", "LC":"Cyprus",
-              "LD":"Croatia", "LE":"Spain", "GC":"Spain",
-              "LF":"France", "LG":"Greece", "LH":"Hungary",
-              "LI":"Italy", "LJ":"Slovenia", "LK":"Czechia",
-              "LM":"Malta", "LO":"Austria", "LP":"Portugal",
-              "LQ":"Bosnia and Herzegovina", "LR":"Romania",
-              "LS":"Switzerland", "LT":"Türkiye", "LU":"Moldova",
-              "LW":"North Macedonia", "LX":"United Kingdom",
-              "LY":"Serbia and Montenegro", "LZ":"Slovakia",
-              "UK":"Ukraine", "UM":"Belarus / Kaliningrad",
-              "UL":"Russia (western)", "UU":"Russia (western)",
-              "UR":"Russia (western)", "UW":"Russia (western)",
-              "UG":"Georgia", "UD":"Armenia", "UB":"Azerbaijan"
+          # EIN + EAI/EAG destinations, including seasonal routes.
+          DESTINATIONS = {
+              "🇮🇪 Ireland": "EIDW EICK EINN EIKN EIDL",
+              "🇬🇧 Northern Ireland": "EGAC",
+              "🇬🇧 UK & British Isles": """
+                  EGLL EGCC EGBB EGPH EGPF EGNT EGGD EGNM EGPD
+                  EGGP EGFF EGTE EGHQ EGHI EGNX EGPE EGNS EGJJ
+              """,
+              "🇪🇺 Europe": """
+                  LOWW EBBR LBBG LDDU LKPR
+                  LFBD LFRB LFLL LFML LFMT LFRS LFMN LFPG
+                  LFMP LFRN LFBO LFOT
+                  EDDB EDDL EDDF EDDH EDDM
+                  LGAV LGKR LGIR LGSR LHBP
+                  LIBR LICC LIML LIMC LIRN LIRP LIRF LIMF LIPZ LIPX
+                  LMML EHAM ENGM ENTC EPWA LPFR LPPT
+                  LEAL LEAS LEBL LEBB GCFV GCLP GCRR
+                  LEMD LEMG LEPA LEST LEZL GCTS
+                  LSGG LSZH LTBJ
+              """,
+              "🇺🇸 United States": """
+                  KJFK KEWR KBOS KPHL KIAD KBDL KLAX KSFO KSEA
+                  KORD KPIT KCLE KIND KBNA KRDU KMCO KMIA KDEN
+                  KMSP KLAS
+              """,
+              "🇨🇦 Canada": "CYYZ CYUL",
+              "🌴 Mexico & Morocco": "MMUN GMMX"
           }
 
-          HOME = {
-              "EIDW":"Dublin",
-              "EICK":"Cork",
-              "EINN":"Shannon",
-              "EISN":"Shannon FIR",
-              "EIKN":"Knock",
-              "EIKY":"Kerry",
-              "EIDL":"Donegal",
-              "EISG":"Sligo",
-              "EIWF":"Waterford",
-              "EICM":"Galway",
-              "EIME":"Casement"
-          }
+          OCEAN = set("""
+              EGGX NAT CZQO ZWY KZWY LPPO BIRD
+          """.split())
 
-          NI = {
-              "EGAA":"Belfast International",
-              "EGAC":"Belfast City",
-              "EGAE":"City of Derry",
-              "EGAD":"Newtownards",
-              "EGAB":"Enniskillen",
-              "BFS":"Belfast area",
-              "BEL":"Belfast area"
-          }
+          # Shared approach facilities serving monitored airports.
+          APPROACH = set("""
+              EGAA BEL BFS N90 C90 SCT NCT PCT A90
+              D01 M98 S46 L30 F11 MIA RDU
+              PHL PIT CLE IND BDL
+          """.split())
 
-          SPECIAL = {
-              "LON":"United Kingdom",
-              "SCO":"United Kingdom",
-              "MAN":"United Kingdom",
-              "EURM":"Eurocontrol",
-              "EURE":"Eurocontrol",
-              "EURW":"Eurocontrol",
-              "EURN":"Eurocontrol",
-              "EURS":"Eurocontrol",
-              "EURC":"Eurocontrol",
-              "EUR":"Eurocontrol"
-          }
+          # Selected area facilities relevant to the network.
+          CENTRES = set("""
+              EISN LON SCO MAN EGTT EGPX
+              EBBU EDGG EDMM EDWW EDUU
+              LFBB LFEE LFFF LFMM LFRR
+              EHAA LKAA LOVV LBSR LDZO LGGG LHCC
+              LIMM LIRR LIBB LMMM EPWW ENOR ENOS ENBD
+              LPPC LECM LECB LECS GCCC LSAS LTBB
+              EUR EURM EURE EURW EURN EURS EURC
+              ZNY ZBW ZDC ZOB ZAU ZID ZTL ZJX ZMA ZME
+              ZDV ZMP ZSE ZOA ZLA ZAB ZLC
+              CZYZ CZUL CZQX CZQM
+          """.split())
 
-          AMERICAS = {
-              "KJFK":"New York JFK",
-              "KEWR":"Newark",
-              "KBOS":"Boston",
-              "KPHL":"Philadelphia",
-              "KIAD":"Washington Dulles",
-              "KBDL":"Hartford",
-              "KLAX":"Los Angeles",
-              "KSFO":"San Francisco",
-              "KSEA":"Seattle",
-              "KORD":"Chicago O'Hare",
-              "KPIT":"Pittsburgh",
-              "KCLE":"Cleveland",
-              "KIND":"Indianapolis",
-              "KBNA":"Nashville",
-              "KRDU":"Raleigh-Durham",
-              "KMCO":"Orlando",
-              "KMIA":"Miami",
-              "CYYZ":"Toronto",
-              "MMUN":"Cancún"
-          }
-
-          AMERICA_ALIASES = {
-              code[1:]: code
-              for code in AMERICAS
-              if code.startswith("K")
-          }
-
-          AMERICA_ALIASES.update({
-              "YYZ":"CYYZ",
-              "CUN":"MMUN"
-          })
-
-          SHARED_APPROACH = {
-              "N90":"New York approach",
-              "C90":"Chicago approach",
-              "SCT":"Southern California approach",
-              "NCT":"Northern California approach",
-              "PCT":"Potomac approach"
-          }
-
-          OCEANIC = {
-              "NAT":"North Atlantic combined",
-              "EGGX":"Shanwick",
-              "CZQO":"Gander Oceanic",
-              "ZWY":"New York Oceanic",
-              "KZWY":"New York Oceanic",
-              "LPPO":"Santa Maria Oceanic",
-              "BIRD":"Reykjavik Oceanic"
-          }
-
-          POSITIONS = {
-              "DEL","GND","TWR","APP","DEP",
-              "CTR","FSS","ATIS","RDO","FMP"
-          }
-
+          POSITIONS = set("DEL GND TWR APP DEP CTR FSS ATIS RDO".split())
           STATE = Path(".alva-live-board.json")
           FEED = "https://data.vatsim.net/v3/vatsim-data.json"
 
-          def oceanic(prefix, position):
+          airport_region = {}
+          for region, codes in DESTINATIONS.items():
+              for airport in codes.split():
+                  airport_region[airport] = region
+                  if airport.startswith("K"):
+                      airport_region[airport[1:]] = region
 
-              if prefix == "CZQX" and position in {"FSS","RDO"}:
-                  return "Gander Oceanic"
+          airport_region.update({
+              "YYZ": "🇨🇦 Canada",
+              "YUL": "🇨🇦 Canada",
+              "CUN": "🌴 Mexico & Morocco"
+          })
 
-              return OCEANIC.get(prefix)
+          OCEAN_REGION = "🌊 North Atlantic Oceanic"
+          AREA_REGION = "🛰 En-route & shared ATC"
 
-          def region(prefix, position):
-
-              if oceanic(prefix, position):
-                  return (5,"🌊 North Atlantic Oceanic")
-
-              code = AMERICA_ALIASES.get(prefix,prefix)
-
-              if code in AMERICAS:
-
-                  country = "🇺🇸 United States" if code.startswith("K") else (
-                      "🇨🇦 Canada" if code.startswith("C") else "🇲🇽 Mexico"
-                  )
-
-                  return (4,country)
-
-              if prefix in SHARED_APPROACH and position in {"APP","DEP"}:
-                  return (4,"🇺🇸 United States")
-
-              if prefix in NI:
-                  return (1,"🇬🇧 Northern Ireland")
-
-              if prefix.startswith("EI") and len(prefix)==4:
-                  return (0,"🇮🇪 Ireland")
-
-              if prefix=="LFVP":
-                  return None
-
-              country = SPECIAL.get(prefix)
-
-              if country is None and re.fullmatch(r"[A-Z]{4}",prefix):
-                  country = COUNTRIES.get(prefix[:2])
-
-              if not country:
-                  return None
-
-              return (2 if country=="United Kingdom" else 3,country)
+          def classify(prefix, position):
+              if position in {"CTR", "FSS", "RDO"}:
+                  if prefix in OCEAN or (prefix == "CZQX" and position in {"FSS", "RDO"}):
+                      return OCEAN_REGION
+              if prefix == "EISN" and position in {"CTR", "FSS", "RDO"}:
+                  return "🇮🇪 Ireland"
+              if prefix in airport_region:
+                  return airport_region[prefix]
+              if position in {"APP", "DEP"} and prefix in APPROACH:
+                  return AREA_REGION
+              if position in {"CTR", "FSS", "RDO"}:
+                  if prefix in CENTRES or (prefix.startswith("K") and prefix[1:] in CENTRES):
+                      return AREA_REGION
+              return None
 
           def cards(data):
-
               stamp = datetime.fromisoformat(
-                  data["general"]["update_timestamp"].replace("Z","+00:00")
+                  data["general"]["update_timestamp"].replace("Z", "+00:00")
               )
-
               if not -60 <= (datetime.now(timezone.utc)-stamp).total_seconds() <= 180:
                   raise ValueError("Stale VATSIM feed")
-
-              if not all(isinstance(data.get(k),list) for k in ("controllers","atis")):
+              if not all(isinstance(data.get(k), list) for k in ("controllers", "atis")):
                   raise ValueError("Incomplete VATSIM feed")
 
+              groups = {r: [] for r in DESTINATIONS}
+              groups[OCEAN_REGION] = []
+              groups[AREA_REGION] = []
               active = {}
-
               for row in data["controllers"] + data["atis"]:
-
-                  call = str(row.get("callsign","")).upper()
+                  call = str(row.get("callsign", "")).upper()
                   freq = str(row.get("frequency") or "")
-
-                  if not re.fullmatch(r"[A-Z0-9]+(?:_+[A-Z0-9]+)+",call):
+                  if not re.fullmatch(r"[A-Z0-9]+(?:_+[A-Z0-9]+)+", call):
                       continue
-
-                  parts = call.split("_")
-                  group = region(parts[0],parts[-1])
-
-                  if not group or parts[-1] not in POSITIONS:
+                  prefix, position = call.split("_")[0], call.split("_")[-1]
+                  region = classify(prefix, position)
+                  if not region or position not in POSITIONS:
                       continue
-
-                  if not re.fullmatch(r"\d{3}\.\d{3}",freq) or freq=="199.998":
+                  if not re.fullmatch(r"\d{3}\.\d{3}", freq) or freq == "199.998":
                       continue
+                  code = re.sub(r"[^A-Za-z]", "", str(row.get("atis_code") or ""))[:1].upper()
+                  active[call] = (region, freq, code, position)
 
-                  code = re.sub(
-                      r"[^A-Za-z]","",str(row.get("atis_code") or "")
-                  )[:1].upper()
-
-                  active[call] = (group,freq,code)
-
-              groups = {
-                  (0,"🇮🇪 Ireland"):[],
-                  (1,"🇬🇧 Northern Ireland"):[]
-              }
-
-              atc = 0
-              atis = 0
-
-              order = {
-                  "DEL":0,"GND":1,"TWR":2,"DEP":3,
-                  "APP":4,"CTR":5,"FSS":6,"RDO":7,
-                  "FMP":8,"ATIS":9
-              }
-
-              for call,(group,freq,code) in sorted(
-                  active.items(),
-                  key=lambda x: (
-                      x[0].split("_")[0],
-                      order.get(x[0].split("_")[-1],99),
-                      x[0]
-                  )
-              ):
-
-                  is_atis = call.endswith("_ATIS")
-                  prefix = call.split("_")[0]
-
-                  name = (
-                      HOME.get(prefix)
-                      or NI.get(prefix)
-                      or AMERICAS.get(AMERICA_ALIASES.get(prefix,prefix))
-                      or SHARED_APPROACH.get(prefix)
-                      or oceanic(prefix,call.split("_")[-1])
-                  )
-
+              atc = atis = 0
+              for call, (region, freq, code, position) in sorted(active.items()):
+                  is_atis = position == "ATIS"
+                  atis += int(is_atis)
+                  atc += int(not is_atis)
                   line = ("🟦" if is_atis else "🟢") + f" **{call}** — `{freq}`"
-
-                  if is_atis:
-
-                      atis += 1
-
-                      if code:
-                          line += " • " + code
-
-                  else:
-                      atc += 1
-
-                  if name:
-                      line += " • " + name
-
-                  groups.setdefault(group,[]).append(line)
-
-              region_titles = {
-                  0:"Ireland & Northern Ireland",
-                  2:"United Kingdom",
-                  3:"Europe",
-                  4:"North America",
-                  5:"North Atlantic Oceanic"
-              }
-
-              regional = {
-                  key:[] for key in region_titles
-              }
-
-              for (priority,name),lines in sorted(groups.items()):
-
-                  key = 0 if priority in (0,1) else priority
-
-                  regional[key].append((
-                      name,
-                      lines or ["_No local stations online._"]
-                  ))
-
-              def units(value):
-                  return len(value.encode("utf-16-le")) // 2
+                  if is_atis and code:
+                      line += " • INFO " + code
+                  groups[region].append(line)
 
               pages = []
-
-              for key,sections in regional.items():
-
-                  title = region_titles[key]
-
-                  if not sections:
-                      pages.append((
-                          title,
-                          "_No monitored stations online._"
-                      ))
+              for region, lines in groups.items():
+                  if not lines:
+                      pages.append((region, "_No monitored stations online._"))
                       continue
-
-                  page = ""
-                  count = 0
-
-                  for name,lines in sections:
-
-                      heading = "**" + name + "**"
-                      first = True
-
-                      for line in lines:
-
-                          prefix = (
-                              ("\n\n" if page else "") + heading + "\n"
-                          ) if first else "\n"
-
-                          candidate = page + prefix + line
-
-                          if page and (
-                              units(candidate)>1400 or count>=22
-                          ):
-
-                              pages.append((title,page))
-
-                              page = (
-                                  heading
-                                  + (" (continued)" if not first else "")
-                                  + "\n"
-                                  + line
-                              )
-
-                              count = 1
-
-                          else:
-
-                              page = candidate
-                              count += 1
-
-                          first = False
-
+                  page = []
+                  for line in lines:
+                      candidate = "\n".join(page + [line])
+                      if page and (len(page) >= 22 or len(candidate.encode("utf-16-le")) // 2 > 1400):
+                          pages.append((region, "\n".join(page)))
+                          page = []
+                      page.append(line)
                   if page:
-                      pages.append((title,page))
+                      pages.append((region, "\n".join(page)))
 
-              result = []
-              refresh = int(time.time())
+              return [{
+                  "title": f"☘ ALVA | {region}",
+                  "url": "https://map.vatsim.net/",
+                  "color": 0x008C79,
+                  "description": desc,
+                  "fields": [
+                      {"name": "ATC online", "value": str(atc), "inline": True},
+                      {"name": "ATIS online", "value": str(atis), "inline": True},
+                      {"name": "Last refreshed", "value": f"<t:{int(time.time())}:R>"}
+                  ] if i == 0 else [],
+                  "footer": {"text": f"EIN + Regional • Page {i+1}/{len(pages)} • MHz • VATSIM only"}
+              } for i, (region, desc) in enumerate(pages)]
 
-              for i,(title,desc) in enumerate(pages):
-
-                  result.append({
-                      "title":f"☘ ALVA | {title}",
-                      "url":"https://map.vatsim.net/",
-                      "color":0x008C79,
-                      "description":desc,
-                      "fields":[
-                          {
-                              "name":"ATC online",
-                              "value":str(atc),
-                              "inline":True
-                          },
-                          {
-                              "name":"ATIS online",
-                              "value":str(atis),
-                              "inline":True
-                          },
-                          {
-                              "name":"Last refreshed",
-                              "value":f"<t:{refresh}:R>",
-                              "inline":False
-                          }
-                      ] if i==0 else [],
-                      "footer":{
-                          "text":f"ALVA Operations • Page {i+1}/{len(pages)} • Frequencies in MHz • VATSIM only"
-                      }
-                  })
-
-              return result
-
-          def discord(method,url,payload=None):
-
+          def discord(method, url, payload=None):
               body = json.dumps(payload).encode() if payload is not None else None
-
               for attempt in range(3):
-
                   try:
-
-                      req = Request(
-                          url,
-                          data=body,
-                          method=method,
-                          headers={
-                              "Content-Type":"application/json",
-                              "User-Agent":"ALVA-VATSIM-Monitor/4.0"
-                          }
-                      )
-
-                      with urlopen(req,timeout=15) as result:
+                      req = Request(url, data=body, method=method, headers={
+                          "Content-Type": "application/json",
+                          "User-Agent": "ALVA-VATSIM-Monitor/4.0"
+                      })
+                      with urlopen(req, timeout=15) as result:
                           raw = result.read()
-                          return result.status,json.loads(raw) if raw else {}
-
+                          return result.status, json.loads(raw) if raw else {}
                   except HTTPError as exc:
-
-                      if exc.code==404:
-                          return 404,{}
-
-                      if exc.code==429 and attempt<2:
-
+                      if exc.code == 404:
+                          return 404, {}
+                      if exc.code == 429 and attempt < 2:
                           try:
-                              delay=float(json.loads(exc.read()).get("retry_after",2))
-                          except (ValueError,TypeError):
-                              delay=2
-
-                          time.sleep(min(max(delay,1),20))
+                              delay = float(json.loads(exc.read()).get("retry_after", 2))
+                          except (ValueError, TypeError):
+                              delay = 2
+                          time.sleep(min(max(delay, 1), 20))
                           continue
-
                       raise RuntimeError(f"Discord HTTP {exc.code}") from None
-
                   except URLError:
                       raise RuntimeError("Discord connection failed") from None
 
           def main():
-
-              u=urlsplit(os.environ.get("DISCORD_WEBHOOK","").strip())
-
-              match=re.fullmatch(
-                  r"/api(?:/v\d+)?/webhooks/(\d+)/[A-Za-z0-9._-]+",
-                  u.path
-              )
-
-              if (
-                  u.scheme!="https"
-                  or u.hostname not in ("discord.com","discordapp.com")
-                  or not match
-              ):
+              u = urlsplit(os.environ.get("DISCORD_WEBHOOK", "").strip())
+              match = re.fullmatch(r"/api(?:/v\d+)?/webhooks/(\d+)/[A-Za-z0-9._-]+", u.path)
+              if u.scheme != "https" or u.hostname not in ("discord.com", "discordapp.com") or not match:
                   raise RuntimeError("Invalid DISCORD_WEBHOOK secret")
-
-              base="https://"+u.hostname+u.path
-              webhook_id=match.group(1)
-
+              base = "https://" + u.hostname + u.path
+              webhook_id = match.group(1)
               try:
-
-                  request = Request(
-                      FEED,
-                      headers={
-                          "User-Agent":"ALVA-VATSIM-Monitor/4.0"
-                      }
-                  )
-
-                  with urlopen(request,timeout=25) as response:
-                      embeds=cards(json.load(response))
-
+                  with urlopen(Request(FEED, headers={"User-Agent": "ALVA-VATSIM-Monitor/4.0"}), timeout=25) as response:
+                      embeds = cards(json.load(response))
               except Exception:
+                  raise RuntimeError("VATSIM feed unavailable or stale; board left unchanged") from None
 
-                  raise RuntimeError(
-                      "VATSIM feed unavailable or stale; board left unchanged"
-                  ) from None
-
-              saved=json.loads(STATE.read_text()) if STATE.exists() else {}
-              ids=[]
-
-              if saved.get("webhook_id")==webhook_id:
-
-                  ids=saved.get(
-                      "message_ids",
-                      [saved.get("message_id","")]
-                  )
-
-                  ids=[str(x) for x in ids if str(x).isdigit()]
+              saved = json.loads(STATE.read_text()) if STATE.exists() else {}
+              ids = []
+              if saved.get("webhook_id") == webhook_id:
+                  ids = saved.get("message_ids", [saved.get("message_id", "")])
+                  ids = [str(x) for x in ids if str(x).isdigit()]
 
               def save():
+                  new = {"webhook_id": webhook_id, "message_ids": ids}
+                  if new != saved or not STATE.exists():
+                      STATE.write_text(json.dumps(new, indent=2) + "\n")
 
-                  new={
-                      "webhook_id":webhook_id,
-                      "message_ids":ids
-                  }
-
-                  if new!=saved or not STATE.exists():
-                      STATE.write_text(json.dumps(new,indent=2)+"\n")
-
-              for i,card in enumerate(embeds):
-
-                  payload={
-                      "embeds":[card],
-                      "allowed_mentions":{"parse":[]}
-                  }
-
-                  if i<len(ids):
-
-                      status,_=discord(
-                          "PATCH",
-                          base+"/messages/"+ids[i],
-                          payload
-                      )
-
-                      if status==200:
+              for i, card in enumerate(embeds):
+                  payload = {"embeds": [card], "allowed_mentions": {"parse": []}}
+                  if i < len(ids):
+                      status, _ = discord("PATCH", base + "/messages/" + ids[i], payload)
+                      if status == 200:
                           continue
-
-                  status,result=discord(
-                      "POST",
-                      base+"?wait=true",
-                      {
-                          **payload,
-                          "username":"ALVA VATSIM Monitor"
-                      }
-                  )
-
-                  if status!=200 or not str(result.get("id","")).isdigit():
+                  status, result = discord("POST", base + "?wait=true", {
+                      **payload, "username": "ALVA VATSIM Monitor"
+                  })
+                  if status != 200 or not str(result.get("id", "")).isdigit():
                       raise RuntimeError("Could not create board page")
-
-                  if i<len(ids):
-                      ids[i]=str(result["id"])
+                  if i < len(ids):
+                      ids[i] = str(result["id"])
                   else:
                       ids.append(str(result["id"]))
-
                   save()
                   time.sleep(0.5)
 
-              while len(ids)>len(embeds):
-
-                  status,_=discord(
-                      "DELETE",
-                      base+"/messages/"+ids[-1]
-                  )
-
-                  if status not in (204,404):
+              while len(ids) > len(embeds):
+                  status, _ = discord("DELETE", base + "/messages/" + ids[-1])
+                  if status not in (204, 404):
                       raise RuntimeError("Could not remove surplus page")
-
                   ids.pop()
                   save()
-
               save()
-              print(f"ALVA regional boards refreshed: {len(embeds)} pages")
+              print(f"ALVA board refreshed: {len(embeds)} pages")
 
           main()
           PY
 
       - name: Save board message IDs
         if: always()
-        shell: bash
         run: |
           git config user.name "ALVA Monitor"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
           if [ -f .alva-live-board.json ]; then
             git add .alva-live-board.json
-
             if ! git diff --cached --quiet; then
-              git commit -m "Save ALVA regional board message IDs"
+              git commit -m "Save ALVA board message IDs"
               git pull --rebase
               git push
             fi
